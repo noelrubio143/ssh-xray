@@ -6,6 +6,7 @@
 R=https://raw.githubusercontent.com/noelrubio143/ssh-xray/main
 curl -fsSL -o install.sh $R/install.sh &&
 curl -fsSL -o panel-install.sh $R/panel-install.sh &&
+curl -fsSL -o swap.sh $R/swap.sh &&
 bash install.sh
 ```
 
@@ -23,3 +24,10 @@ Hihingin ang `PANEL_SECRET` (kapareho ng sa Vercel) at backend URL (`https://...
 - Menu: `amber-menu`
 - Panel: `http://IP-NG-VPS:8090` (bubukas lang mula sa AMBER app ng subscriber)
 - Log ng panel: `journalctl -u amber-panel -e`
+
+## zram + swap lang (kahit anong script ang naka-install)
+
+```bash
+curl -fsSL -o swap.sh https://raw.githubusercontent.com/noelrubio143/ssh-xray/main/swap.sh &&
+bash swap.sh
+```

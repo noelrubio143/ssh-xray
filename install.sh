@@ -853,3 +853,7 @@ echo ""
 echo -e "    ${GREEN}${BOLD}DEPLOYMENT COMPLETE${NC}"
 echo -e "    ${WHITE}Execute command ${CYAN}amber-menu${WHITE} to access the control panel.${NC}"
 echo ""
+
+# ---- Subscriber panel (hiwalay na script; puwedeng patakbuhin ulit mag-isa) ----
+PANEL_SH="$(dirname "$(readlink -f "$0")")/panel-install.sh"
+if [ -f "$PANEL_SH" ]; then bash "$PANEL_SH"; else echo "    Wala ang panel-install.sh sa tabi ng install.sh."; fi

@@ -130,27 +130,12 @@ else
     error_exit "Unsupported Linux distribution."
 fi
 
-# ---- Lahat ng download: sa sariling repo (noelrubio143/MYSCRIPT) ----
+# ---- Lahat ng download: public, walang token ----
 command -v curl >/dev/null 2>&1 || $PKG_MAN install -y -q curl >/dev/null 2>&1
-REPO_RAW="https://raw.githubusercontent.com/noelrubio143/MYSCRIPT/main"
-REPO_REL="https://github.com/noelrubio143/MYSCRIPT/releases/download/assets"
-if [ -z "${GH_TOKEN:-}" ] && [ -r /etc/myscript.token ]; then
-    GH_TOKEN="$(tr -d ' \r\n' < /etc/myscript.token)"
-fi
-fetch_ghget() {
-    local auth=()
-    [ -n "${GH_TOKEN:-}" ] && auth=(-H "Authorization: token ${GH_TOKEN}")
-    mkdir -p /usr/local/lib
-    curl -fsSL "${auth[@]}" "$REPO_RAW/ghget.sh" -o /usr/local/lib/ghget.sh
-}
-if ! fetch_ghget; then
-    read -rsp "    Ilagay ang GitHub token (github_pat_...): " GH_TOKEN; echo
-    GH_TOKEN="$(printf '%s' "$GH_TOKEN" | tr -d ' \r\n')"
-    fetch_ghget || error_exit "Hindi ma-download ang ghget.sh. Suriin ang token."
-fi
-[ -n "${GH_TOKEN:-}" ] && ( umask 077; printf '%s\n' "$GH_TOKEN" > /etc/myscript.token )
-export GH_TOKEN
-. /usr/local/lib/ghget.sh
+REPO_RAW="https://raw.githubusercontent.com/noelrubio143/ssh-xray/main"
+mkdir -p /usr/local/lib
+echo 'gh_get() { curl -fsSL "$1" ${2:+-o "$2"}; }' > /usr/local/lib/amber-ghget.sh
+. /usr/local/lib/amber-ghget.sh
 
 NET_INTF=$(ip route show | awk '/default/ {print $5}' | head -n1)
 if [ -z "$NET_INTF" ]; then NET_INTF="eth0"; fi
@@ -329,7 +314,7 @@ install_xray() {
         armv7l|armv8l) zip="Xray-linux-arm32-v7a.zip" ;;
         *) echo "Unsupported CPU: $(uname -m)"; return 1 ;;
     esac
-    gh_get "$REPO_REL/$zip" /tmp/xray.zip || return 1
+    gh_get "https://github.com/XTLS/Xray-core/releases/latest/download/$zip" /tmp/xray.zip || return 1
     rm -rf /tmp/xray-extract && mkdir -p /tmp/xray-extract /usr/local/etc/xray
     unzip -o -q /tmp/xray.zip xray -d /tmp/xray-extract || return 1
     install -m 755 /tmp/xray-extract/xray /usr/local/bin/xray || return 1
@@ -351,7 +336,7 @@ WantedBy=multi-user.target
 XRAY_UNIT
     systemctl daemon-reload
 }
-run_with_progress "install_xray" "Deploying Xray-Core (MYSCRIPT release)" 10
+run_with_progress "install_xray" "Deploying Xray-Core" 10
 
 cat << XRAY_CONF > /usr/local/etc/xray/config.json
 {
@@ -379,8 +364,8 @@ run_repo_script() {
     sed -i 's/\r$//' /tmp/repo-step.sh
     bash /tmp/repo-step.sh
 }
-run_with_progress "run_repo_script sshws/insshws.sh" "Installing SSH WebSocket (ws-stunnel :700)" 90
-run_with_progress "run_repo_script xray/ins-gomux.sh" "Installing gomux (80/443/8080 -> SSH + Xray)" 90
+run_with_progress "run_repo_script insshws.sh" "Installing SSH WebSocket (ws-stunnel :700)" 90
+run_with_progress "run_repo_script ins-gomux.sh" "Installing gomux (80/443/8080 -> SSH + Xray)" 90
 rm -f /tmp/repo-step.sh
 echo ""
 
@@ -390,7 +375,7 @@ echo ""
 echo -e "    ${CYAN}${BOLD}PHASE 8 : BADVPN UDPGW & MICROSOCKS SUBSYSTEM${NC}"
 compile_badvpn() {
     if [ "$(uname -m)" = "x86_64" ]; then
-        gh_get "$REPO_RAW/ssh/newudpgw" /usr/local/bin/badvpn-udpgw || return 1
+        gh_get "$REPO_RAW/newudpgw" /usr/local/bin/badvpn-udpgw || return 1
         chmod +x /usr/local/bin/badvpn-udpgw
         return
     fi

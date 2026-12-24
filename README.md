@@ -31,3 +31,12 @@ Hihingin ang `PANEL_SECRET` (kapareho ng sa Vercel) at backend URL (`https://...
 curl -fsSL -o swap.sh https://raw.githubusercontent.com/noelrubio143/ssh-xray/main/swap.sh &&
 bash swap.sh
 ```
+
+## Update (hindi na kailangang mag-rebuild)
+
+```bash
+curl -fsSL -o update.sh https://raw.githubusercontent.com/noelrubio143/ssh-xray/main/update.sh &&
+bash update.sh
+```
+
+`bash update.sh all` para pati ws-stunnel at gomux (mapuputol sandali ang mga nakakonekta).

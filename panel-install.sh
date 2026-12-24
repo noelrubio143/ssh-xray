@@ -224,7 +224,7 @@ function btn(t,f){let b=add('button',t);b.onclick=async()=>{b.disabled=true;e.te
 try{await f(b)}catch(x){e.textContent=x.message}b.disabled=false}}
 function home(){l.textContent='';e.textContent='';for(let k of K)btn(k.toUpperCase(),()=>show(k))}
 async function show(k){let a=(await api('/api/list'))[k],n=k.toUpperCase();l.textContent='';add('h3',n);
-if(a){add('pre',a.text+'\nExpiry: '+a.exp);
+if(a){add('pre',a.text+'\\nExpiry: '+a.exp);
 btn('Delete',async b=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Pindutin ulit para burahin';return}
 await api('/api/delete',{kind:k});await show(k)})}
 else{let u=add('input'),w=null;u.placeholder='Username (3-12 letra/numero)';u.autocapitalize='none';

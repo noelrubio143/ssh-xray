@@ -207,6 +207,10 @@ def create(uid, kind, user, pw):
                 j = dict(v="2", ps=user, add=IP, port="443", id=new, aid="0", scy="auto", net="ws", type="none",
                          host=IP, path="/vmess", tls="tls", sni=IP); j["skip-cert-verify"] = True
                 text = "vmess://" + base64.b64encode(json.dumps(j).encode()).decode()
+        try:
+            d = re.search(r'^DOMAIN="?([^"\n]+)', open("/etc/slipstream-rust/slipstream-rust-all.conf").read(), re.M)
+            if d: text += "\nSlipstream domain: " + d.group(1)
+        except OSError: pass
         db[key] = {"user": user, "exp": exp, "text": text}; dbsave(db)
         return db[key], None
 

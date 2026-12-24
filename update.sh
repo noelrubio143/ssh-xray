@@ -18,3 +18,18 @@ if [ "$1" = all ]; then
     bash "$T/insshws.sh" && bash "$T/ins-gomux.sh" || echo "[!] May error sa ws-stunnel o gomux"
 fi
 bash "$T/panel-install.sh"
+
+# ---- Slipstream: i-update ang script; kung wala pa, i-install ----
+if curl -fsSL "$R/slipstream.sh" -o "$T/slip" && bash -n "$T/slip"; then
+    install -m 755 "$T/slip" /root/slipstream.sh
+    mkdir -p /usr/local/lib
+    echo 'gh_get() { curl -fsSL "$1" ${2:+-o "$2"}; }' > /usr/local/lib/amber-ghget.sh
+    if [ -f /etc/slipstream-rust/slipstream-rust-all.conf ]; then
+        echo "[OK] Slipstream naka-install na. Pamahalaan: amber-menu -> 9"
+    else
+        echo "Ii-install ang slipstream (piliin ang mode na 'all')..."
+        bash /root/slipstream.sh
+    fi
+else
+    echo "[!] Wala o sira ang slipstream.sh sa repo"
+fi

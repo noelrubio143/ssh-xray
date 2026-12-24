@@ -509,6 +509,7 @@ show_dashboard() {
     echo -e "      ${PURPLE}6)${NC} Live System Logs Monitor"
     echo -e "      ${PURPLE}7)${NC} Xray Accounts (gawa / lista / bura)"
     echo -e "      ${PURPLE}8)${NC} SSH Accounts (gawa / lista / bura)"
+    echo -e "      ${PURPLE}9)${NC} Slipstream DNS tunnel (install / manage)"
     echo -e "      ${PURPLE}0)${NC} Exit CLI"
     echo ""
 }
@@ -812,7 +813,7 @@ if [ "$1" = "expire" ]; then expire_xray; exit 0; fi
 
 while true; do
     show_dashboard
-    read -p "    Select Module [0-8]: " main_opt
+    read -p "    Select Module [0-9]: " main_opt
     case $main_opt in
         1) view_credentials ;;
         2) manage_services ;;
@@ -822,6 +823,7 @@ while true; do
         6) view_logs ;;
         7) account_menu xray ;;
         8) account_menu ssh ;;
+        9) curl -fsSL -o /root/slipstream.sh https://raw.githubusercontent.com/noelrubio143/ssh-xray/main/slipstream.sh && bash /root/slipstream.sh || { echo "    Hindi ma-run ang slipstream.sh (na-upload na ba?)"; sleep 3; } ;;
         0) clear; exit 0 ;;
         *) echo -e "    ${RED}Invalid selection${NC}"; sleep 1 ;;
     esac

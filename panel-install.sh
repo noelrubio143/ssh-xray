@@ -165,6 +165,12 @@ def taken(kind, user):
     inb = json.load(open(XCONF))["inbounds"]
     return any(x.get("email") == user for n in inb[:3] for x in n["settings"]["clients"])
 
+def slip_domain():
+    try:
+        m = re.search(r'^DOMAIN="?([^"\n]+)', open("/etc/slipstream-rust/slipstream-rust-all.conf").read(), re.M)
+        return m.group(1) if m else ""
+    except OSError: return ""
+
 def mine(uid):
     db = dbload(); today = str(datetime.date.today())
     return {k: db[uid + ":" + k] for k in ("ssh", "vless", "vmess", "trojan") if db.get(uid + ":" + k, {}).get("exp", "") >= today}
@@ -226,7 +232,9 @@ let j=await r.json();if(j.error)throw new Error(j.error);return j}
 function add(tag,t){let x=document.createElement(tag);if(t)x.textContent=t;l.appendChild(x);return x}
 function btn(t,f){let b=add('button',t);b.onclick=async()=>{b.disabled=true;e.textContent='';
 try{await f(b)}catch(x){e.textContent=x.message}b.disabled=false}}
-function home(){l.textContent='';e.textContent='';for(let k of K)btn(k.toUpperCase(),()=>show(k))}
+function home(){l.textContent='';e.textContent='';for(let k of K)btn(k.toUpperCase(),()=>show(k));btn('SLIPSTREAM',slip)}
+async function slip(){let j=await api('/api/slip');l.textContent='';add('h3','SLIPSTREAM');
+add('pre',j.domain?'Domain: '+j.domain+'\\nPara sa SSH at Xray (WebSocket). Gumawa muna ng account.':'Hindi pa naka-install ang slipstream sa server.');btn('Bumalik',async()=>home())}
 async function show(k){let a=(await api('/api/list'))[k],n=k.toUpperCase();l.textContent='';add('h3',n);
 if(a){add('pre',a.text+'\\nExpiry: '+a.exp);
 btn('Delete',async b=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Pindutin ulit para burahin';return}
@@ -285,6 +293,7 @@ class H(BaseHTTPRequestHandler):
         if not self.gate(): return
         path = self.path.split("?")[0]
         if path == "/": return self.send(200, PAGE, "text/html; charset=utf-8")
+        if path == "/api/slip": return self.send(200, json.dumps({"domain": slip_domain()}))
         if path == "/api/list": return self.send(200, json.dumps(mine(self.uid())))
         self.err(404, "Not found")
 

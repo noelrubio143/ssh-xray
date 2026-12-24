@@ -240,6 +240,27 @@ class H(BaseHTTPRequestHandler):
         except Exception as ex:
             print("[panel] create failed: %r" % ex, flush=True); self.err(500, "Hindi nagawa ang account.")
 
+# ---------- Limit: hanggang MAX_LOGINS na sabay na SSH connection kada panel account ----------
+MAX_LOGINS = int(os.environ.get("MAX_LOGINS", 4))   # 0 = off
+
+def excess_pids(ps_text, users, limit):
+    found = {}
+    for ln in ps_text.splitlines():
+        m = re.match(r"\s*(\d+)\s+(\d+)\s+sshd: (\S+) \[priv\]\s*$", ln)
+        if m and m.group(3) in users: found.setdefault(m.group(3), []).append((int(m.group(2)), int(m.group(1))))
+    # pinakaluma ang mananatili; ang sobrang bago ang puputulin
+    return [pid for v in found.values() for _, pid in sorted(v, reverse=True)[limit:]]
+
+def watch():
+    while True:
+        time.sleep(20)
+        try:
+            users = {"p" + hashlib.sha256(k.encode()).hexdigest()[:9] for k in json.load(open(DB)) if k.endswith(":ssh")}
+            for pid in excess_pids(sh("ps", "-eo", "pid=,etimes=,args=").stdout, users, MAX_LOGINS): os.kill(pid, 9)
+        except Exception: pass
+
+if MAX_LOGINS: threading.Thread(target=watch, daemon=True).start()
+
 ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
 PANEL_PY
 python3 -m py_compile /opt/amber-panel/panel.py || exit 1

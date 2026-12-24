@@ -21,6 +21,7 @@ DAYS = int(os.environ.get("TRIAL_DAYS", 3))
 IP = os.environ.get("SERVER_IP", "")
 XCONF = "/usr/local/etc/xray/config.json"
 XDB, SDB = "/etc/amber-vpn/xray-users.db", "/etc/amber-vpn/ssh-users.db"
+SPASS = "/etc/amber-vpn/ssh-pass.db"
 DB = "/var/lib/amber-panel/db.json"
 make_lock = threading.Lock()
 # ---------- Subscriber gate ----------
@@ -137,6 +138,12 @@ def drop_line(path, user):
     except FileNotFoundError: L = []
     with open(path, "w") as f: f.writelines(L)
 
+def drop_pass(user):
+    try: L = [x for x in open(SPASS) if x.split(":", 1)[0] != user]
+    except FileNotFoundError: L = []
+    with open(SPASS, "w") as f: f.writelines(L)
+    os.chmod(SPASS, 0o600)
+
 def uname(key, e): return e.get("user") or "p" + hashlib.sha256(key.encode()).hexdigest()[:9]
 
 def dbload():
@@ -152,7 +159,7 @@ def remove(kind, user):
     if kind == "ssh":
         subprocess.run(["pkill", "-KILL", "-u", user], capture_output=True)
         subprocess.run(["userdel", "-f", user], capture_output=True)
-        drop_line(SDB, user)
+        drop_line(SDB, user); drop_pass(user)
     else:
         i = ["vless", "vmess", "trojan"].index(kind)
         def change(inb):
@@ -196,6 +203,7 @@ def create(uid, kind, user, pw):
             sh("useradd", "-M", "-s", "/bin/false", "-e", str(today + datetime.timedelta(days=DAYS + 1)), user)
             sh("chpasswd", input=f"{user}:{pw}\n")
             drop_line(SDB, user); open(SDB, "a").write(f"{user} {exp}\n")
+            drop_pass(user); open(SPASS, "a").write(f"{user}:{pw}\n")
             text = (f"Host: {IP}\nPorts: 80, 443, 8080\nUsername: {user}\nPassword: {pw}\n"
                     f"Payload: GET / HTTP/1.1[crlf]Host: {IP}[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]")
         else:

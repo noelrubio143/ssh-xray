@@ -507,8 +507,8 @@ show_dashboard() {
     echo -e "      ${PURPLE}4)${NC} Security: Regenerate VPN UUID"
     echo -e "      ${PURPLE}5)${NC} Force Renew Current SSL Certificate"
     echo -e "      ${PURPLE}6)${NC} Live System Logs Monitor"
-    echo -e "      ${PURPLE}7)${NC} Xray Accounts (gawa / lista / bura)"
-    echo -e "      ${PURPLE}8)${NC} SSH Accounts (gawa / lista / bura)"
+    echo -e "      ${PURPLE}7)${NC} Xray Accounts (gawa / view / delete)"
+    echo -e "      ${PURPLE}8)${NC} SSH Accounts (gawa / view / delete)"
     echo -e "      ${PURPLE}9)${NC} Slipstream DNS tunnel (install / manage)"
     echo -e "      ${PURPLE}0)${NC} Exit CLI"
     echo ""
@@ -716,6 +716,9 @@ XCONF="/usr/local/etc/xray/config.json"
 XDB="/etc/amber-vpn/xray-users.db"    # user proto id expiry
 SDB="/etc/amber-vpn/ssh-users.db"     # user expiry
 touch "$XDB" "$SDB" 2>/dev/null; chmod 600 "$XDB" "$SDB" 2>/dev/null
+SPASS="/etc/amber-vpn/ssh-pass.db"    # user:password (root lang)
+PDB="/var/lib/amber-panel/db.json"    # database ng subscriber panel
+( umask 077; touch "$SPASS" ) 2>/dev/null; chmod 600 "$SPASS" 2>/dev/null
 
 apply_xray() {  # $@ = jq arguments + filter
     local tmp; tmp=$(mktemp /tmp/xray.XXXXXX.json)
@@ -771,6 +774,7 @@ create_ssh() {
     useradd -M -s /bin/false -e "$(date -d "+$((DAYS + 1)) days" +%F)" "$NEW_USER" || return
     echo "$NEW_USER:$pass" | chpasswd || { userdel "$NEW_USER"; return; }
     echo "$NEW_USER $EXP" >> "$SDB"
+    sed -i "/^$NEW_USER:/d" "$SPASS" 2>/dev/null; echo "$NEW_USER:$pass" >> "$SPASS"
     echo -e "\n    ${GREEN}✔ SSH account nagawa${NC}"
     echo "    Host     : $SERVER_IP"
     echo "    Ports    : 80, 443, 8080"
@@ -780,24 +784,115 @@ create_ssh() {
     echo "    Payload  : GET / HTTP/1.1[crlf]Host: $SERVER_IP[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]"
 }
 
+L="${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+
+pick_account() {  # xray | ssh, pamagat -> sets PICK, PPROTO, PID, PEXP
+    local db=$XDB rows n=1 u a b c pick
+    [ "$1" = ssh ] && db=$SDB
+    clear; echo -e "$L\n    ${CYAN}${BOLD}$2 ${1^^} ACCOUNT${NC}\n$L"
+    mapfile -t rows < <(grep -v '^[[:space:]]*$' "$db" 2>/dev/null)
+    if [ ${#rows[@]} -eq 0 ]; then echo -e "\n    Walang ${1^^} account."; return 1; fi
+    printf "    %-4s %-8s %-18s %s\n" "No" "Type" "Username" "Expiry"; echo -e "$L"
+    for c in "${rows[@]}"; do
+        if [ "$1" = ssh ]; then read -r u b <<< "$c"; a=ssh
+        else read -r u a _ b <<< "$c"; fi
+        printf "    %-4s %-8s %-18s %s\n" "$n" "${a^^}" "$u" "$b"; n=$((n + 1))
+    done
+    echo -e "$L"
+    read -rp "    Pumili ng numero (0 = bumalik): " pick
+    [[ "$pick" =~ ^[1-9][0-9]{0,4}$ ]] && (( pick <= ${#rows[@]} )) || return 1
+    if [ "$1" = ssh ]; then read -r PICK PEXP <<< "${rows[pick-1]}"; PPROTO=ssh; PID=""
+    else read -r PICK PPROTO PID PEXP <<< "${rows[pick-1]}"; fi
+}
+
+slip_info() {
+    local d
+    d=$(sed -n 's/^DOMAIN="\?\([^"]*\).*/\1/p' /etc/slipstream-rust/slipstream-rust-all.conf 2>/dev/null | head -n1)
+    [ -n "$d" ] && echo "    Slipstream  : $d"
+}
+
+ssh_password() {  # user
+    local p
+    p=$(awk -v u="$1" 'index($0, u":")==1 {print substr($0, length(u)+2); exit}' "$SPASS" 2>/dev/null)
+    # account na gawa ng panel bago ang update: nasa database ng panel ang password
+    [ -n "$p" ] || p=$(jq -r --arg u "$1" 'to_entries[] | select((.key|endswith(":ssh")) and .value.user==$u) | .value.text' "$PDB" 2>/dev/null | sed -n 's/^Password: //p' | head -n1)
+    echo "${p:-(hindi naka-save: gawa bago ang update)}"
+}
+
+view_account() {  # xray | ssh
+    pick_account "$1" "VIEW" || return
+    clear; echo -e "$L\n    ${GREEN}${BOLD}${PPROTO^^} ACCOUNT${NC}\n$L"
+    if [ "$1" = ssh ]; then
+        echo "    Username    : $PICK"
+        echo "    Password    : $(ssh_password "$PICK")"
+        echo "    Expired On  : $PEXP"
+        echo -e "$L"
+        echo "    Host / IP   : $SERVER_IP"
+        echo "    SSH WS      : 80, 8080"
+        echo "    SSH SSL WS  : 443"
+        echo "    UDPGW       : 7300"
+        slip_info
+        echo -e "$L"
+        echo "    Payload     : GET / HTTP/1.1[crlf]Host: $SERVER_IP[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]"
+    else
+        local path=/vless label=id
+        [ "$PPROTO" = vmess ] && path=/vmess
+        [ "$PPROTO" = trojan ] && { path=/trojan-ws; label=key; }
+        echo "    Remarks     : $PICK"
+        echo "    Host / IP   : $SERVER_IP"
+        echo "    Port TLS    : 443"
+        printf "    %-12s: %s\n" "$label" "$PID"
+        echo "    Network     : ws"
+        echo "    Path        : $path"
+        echo "    Expired On  : $PEXP"
+        slip_info
+        echo -e "$L"
+        echo "    Link TLS:"
+        xray_link "$PICK" "$PPROTO" "$PID"
+    fi
+    echo -e "$L"
+}
+
+forget_account() {  # kind user: alisin din sa panel para makagawa ulit ang subscriber
+    [ -f "$PDB" ] || return 0
+    local out
+    out=$(jq --arg k ":$1" --arg u "$2" 'with_entries(select(((.key|endswith($k)) and .value.user==$u) | not))' "$PDB") && printf '%s\n' "$out" > "$PDB"
+}
+
+delete_account() {  # xray | ssh
+    local ok
+    pick_account "$1" "DELETE" || return
+    read -rp "    Burahin si $PICK? (y/N): " ok
+    [[ "$ok" =~ ^[Yy]$ ]] || { echo "    Hindi binura."; return; }
+    if [ "$1" = ssh ]; then
+        pkill -KILL -u "$PICK" 2>/dev/null
+        if id "$PICK" &>/dev/null; then userdel -f "$PICK" || { echo -e "    ${RED}✖ Hindi nabura.${NC}"; return; }; fi
+        sed -i "/^$PICK /d" "$SDB"; sed -i "/^$PICK:/d" "$SPASS" 2>/dev/null
+    else
+        remove_xray "$PICK" || return
+    fi
+    forget_account "$PPROTO" "$PICK"
+    echo -e "    ${GREEN}✔ Nabura: $PICK (${PPROTO^^}, expiry $PEXP)${NC}"
+}
+
 account_menu() {  # xray | ssh
-    local db=$XDB name
+    local db=$XDB
     [ "$1" = ssh ] && db=$SDB
     clear
     echo -e "\n    ${CYAN}${BOLD}${1^^} ACCOUNTS${NC}"
     echo -e "      ${PURPLE}1)${NC} Gumawa ng account"
-    echo -e "      ${PURPLE}2)${NC} Listahan"
-    echo -e "      ${PURPLE}3)${NC} Burahin"
+    echo -e "      ${PURPLE}2)${NC} View account"
+    echo -e "      ${PURPLE}3)${NC} Delete account"
+    echo -e "      ${PURPLE}4)${NC} Listahan ng members"
     echo -e "      ${PURPLE}0)${NC} Bumalik\n"
     read -p "    Select Option: " a_opt
     case $a_opt in
         1) create_$1 ;;
-        2) if [ "$1" = ssh ]; then awk '{print "    "$1"  exp "$2}' "$db"
-           else while read -r u p i e; do echo -e "\n    $u  $p  exp $e"; xray_link "$u" "$p" "$i"; done < "$db"; fi ;;
-        3) read -p "    Username na buburahin: " name
-           if ! awk -v u="$name" '$1==u{f=1} END{exit !f}' "$db"; then echo -e "    ${RED}Wala sa listahan.${NC}"
-           elif [ "$1" = ssh ]; then pkill -u "$name" 2>/dev/null; userdel "$name" && sed -i "/^$name /d" "$db" && echo "    Nabura."
-           else remove_xray "$name" && echo "    Nabura."; fi ;;
+        2) view_account "$1" ;;
+        3) delete_account "$1" ;;
+        4) if [ "$1" = ssh ]; then awk '{print "    "$1"  exp "$2}' "$db"
+           else awk '{print "    "$1"  "$2"  exp "$4}' "$db"; fi
+           echo "    Kabuuan: $(grep -c . "$db")" ;;
         *) return ;;
     esac
     echo ""; read -p "    Press [Enter] to return..."

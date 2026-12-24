@@ -175,18 +175,18 @@ def delete(uid, kind):
         if key in db:
             remove(kind, uname(key, db[key])); del db[key]; dbsave(db)
 
-def create(uid, kind, user):
+def create(uid, kind, user, pw):
     """Isang account kada subscriber kada uri. -> (entry, error)"""
     with make_lock:
         db = dbload(); key = uid + ":" + kind; today = datetime.date.today()
         old = db.get(key)
         if old and old["exp"] >= str(today): return old, None
         if not re.fullmatch(r"[a-z][a-z0-9]{2,11}", user): return None, "Username: 3-12 letra/numero, letra ang una."
+        if kind == "ssh" and not re.fullmatch(r"[A-Za-z0-9._@-]{4,32}", pw): return None, "Maglagay ng password: 4-32 letra, numero, . _ @ -"
         if old: remove(kind, uname(key, old)); del db[key]; dbsave(db)
         if taken(kind, user): return None, "May gumagamit na ng username na iyan."
         exp = str(today + datetime.timedelta(days=DAYS))
         if kind == "ssh":
-            pw = secrets.token_hex(5)
             sh("useradd", "-M", "-s", "/bin/false", "-e", str(today + datetime.timedelta(days=DAYS + 1)), user)
             sh("chpasswd", input=f"{user}:{pw}\n")
             drop_line(SDB, user); open(SDB, "a").write(f"{user} {exp}\n")
@@ -215,6 +215,7 @@ PAGE = """<!DOCTYPE html><meta charset=utf-8><meta name=viewport content="width=
 button{width:100%;padding:14px;margin:6px 0;border:0;border-radius:10px;background:#ffb300;font-weight:700}
 pre{white-space:pre-wrap;word-break:break-all;background:#1b1e26;padding:12px;border-radius:10px;user-select:all}</style>
 <h2>AMBER Panel</h2><input id=u placeholder="Username (3-12 letra/numero)" autocapitalize=none autocomplete=off
+style="width:100%;box-sizing:border-box;padding:14px;border-radius:10px;border:0;margin-bottom:8px"><input id=w placeholder="Password para sa SSH (4-32)" autocapitalize=none autocomplete=off
 style="width:100%;box-sizing:border-box;padding:14px;border-radius:10px;border:0;margin-bottom:8px"><div id=e></div><div id=l></div>
 <script>const K=['ssh','vless','vmess','trojan'];
 async function api(p,b){let r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:undefined);
@@ -222,7 +223,7 @@ let j=await r.json();if(j.error)throw new Error(j.error);return j}
 function btn(t,f){let b=document.createElement('button');b.textContent=t;b.onclick=async()=>{b.disabled=true;e.textContent='';
 try{await f(b)}catch(x){e.textContent=x.message}b.disabled=false};l.appendChild(b)}
 async function load(){let m=await api('/api/list');l.textContent='';for(let k of K){let a=m[k],n=k.toUpperCase();
-if(!a){btn('Gumawa ng '+n,async()=>{await api('/api/create',{kind:k,user:u.value.trim().toLowerCase()});await load()});continue}
+if(!a){btn('Gumawa ng '+n,async()=>{await api('/api/create',{kind:k,user:u.value.trim().toLowerCase(),password:w.value});await load()});continue}
 let p=document.createElement('pre');p.textContent=n+'\n'+a.text+'\nExpiry: '+a.exp;l.appendChild(p);
 btn('Delete '+n,async b=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Pindutin ulit para burahin ang '+n;return}
 await api('/api/delete',{kind:k});await load()})}}
@@ -288,7 +289,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/delete":
                 delete(self.uid(), req["kind"]); return self.send(200, "{}")
             if self.path != "/api/create": return self.err(404, "Not found")
-            entry, error = create(self.uid(), req["kind"], str(req.get("user", "")))
+            entry, error = create(self.uid(), req["kind"], str(req.get("user", "")), str(req.get("password", "")))
             if error: return self.err(400, error)
             self.send(200, json.dumps(entry))
         except Exception as ex:

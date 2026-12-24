@@ -137,19 +137,56 @@ def drop_line(path, user):
     except FileNotFoundError: L = []
     with open(path, "w") as f: f.writelines(L)
 
-def create(uid, kind):
-    """Isang account kada subscriber kada uri; ibinabalik ang dati habang hindi pa expired."""
+def uname(key, e): return e.get("user") or "p" + hashlib.sha256(key.encode()).hexdigest()[:9]
+
+def dbload():
+    try: return json.load(open(DB))
+    except Exception: return {}
+
+def dbsave(db):
+    os.makedirs(os.path.dirname(DB), mode=0o700, exist_ok=True)
+    with open(DB, "w") as f: json.dump(db, f)
+    os.chmod(DB, 0o600)
+
+def remove(kind, user):
+    if kind == "ssh":
+        subprocess.run(["pkill", "-KILL", "-u", user], capture_output=True)
+        subprocess.run(["userdel", "-f", user], capture_output=True)
+        drop_line(SDB, user)
+    else:
+        i = ["vless", "vmess", "trojan"].index(kind)
+        def change(inb):
+            cl = inb[i]["settings"]["clients"]
+            cl[:] = [x for x in cl if x.get("email") != user]
+        xray_edit(change); drop_line(XDB, user)
+
+def taken(kind, user):
+    if kind == "ssh": return subprocess.run(["id", user], capture_output=True).returncode == 0
+    inb = json.load(open(XCONF))["inbounds"]
+    return any(x.get("email") == user for n in inb[:3] for x in n["settings"]["clients"])
+
+def mine(uid):
+    db = dbload(); today = str(datetime.date.today())
+    return {k: db[uid + ":" + k] for k in ("ssh", "vless", "vmess", "trojan") if db.get(uid + ":" + k, {}).get("exp", "") >= today}
+
+def delete(uid, kind):
     with make_lock:
-        try: db = json.load(open(DB))
-        except Exception: db = {}
-        key = uid + ":" + kind; today = datetime.date.today()
+        db = dbload(); key = uid + ":" + kind
+        if key in db:
+            remove(kind, uname(key, db[key])); del db[key]; dbsave(db)
+
+def create(uid, kind, user):
+    """Isang account kada subscriber kada uri. -> (entry, error)"""
+    with make_lock:
+        db = dbload(); key = uid + ":" + kind; today = datetime.date.today()
         old = db.get(key)
-        if old and old["exp"] >= str(today): return old
-        user = "p" + hashlib.sha256(key.encode()).hexdigest()[:9]
+        if old and old["exp"] >= str(today): return old, None
+        if not re.fullmatch(r"[a-z][a-z0-9]{2,11}", user): return None, "Username: 3-12 letra/numero, letra ang una."
+        if old: remove(kind, uname(key, old)); del db[key]; dbsave(db)
+        if taken(kind, user): return None, "May gumagamit na ng username na iyan."
         exp = str(today + datetime.timedelta(days=DAYS))
         if kind == "ssh":
             pw = secrets.token_hex(5)
-            subprocess.run(["userdel", user], capture_output=True)
             sh("useradd", "-M", "-s", "/bin/false", "-e", str(today + datetime.timedelta(days=DAYS + 1)), user)
             sh("chpasswd", input=f"{user}:{pw}\n")
             drop_line(SDB, user); open(SDB, "a").write(f"{user} {exp}\n")
@@ -170,20 +207,26 @@ def create(uid, kind):
                 j = dict(v="2", ps=user, add=IP, port="443", id=new, aid="0", scy="auto", net="ws", type="none",
                          host=IP, path="/vmess", tls="tls", sni=IP); j["skip-cert-verify"] = True
                 text = "vmess://" + base64.b64encode(json.dumps(j).encode()).decode()
-        db[key] = {"exp": exp, "text": text}
-        os.makedirs(os.path.dirname(DB), mode=0o700, exist_ok=True)
-        with open(DB, "w") as f: json.dump(db, f)
-        os.chmod(DB, 0o600)
-        return db[key]
+        db[key] = {"user": user, "exp": exp, "text": text}; dbsave(db)
+        return db[key], None
 
 PAGE = """<!DOCTYPE html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>AMBER Panel</title><style>body{font-family:system-ui;background:#0f1115;color:#f2f2f2;max-width:480px;margin:auto;padding:20px}
 button{width:100%;padding:14px;margin:6px 0;border:0;border-radius:10px;background:#ffb300;font-weight:700}
 pre{white-space:pre-wrap;word-break:break-all;background:#1b1e26;padding:12px;border-radius:10px;user-select:all}</style>
-<h2>AMBER Panel</h2><button onclick="mk('ssh')">SSH</button><button onclick="mk('vless')">VLESS</button>
-<button onclick="mk('vmess')">VMESS</button><button onclick="mk('trojan')">TROJAN</button><pre id=o>Pumili ng account.</pre>
-<script>async function mk(k){o.textContent='Ginagawa...';try{let r=await fetch('/api/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:k})});
-let j=await r.json();o.textContent=j.error||j.text+'\\nExpiry: '+j.exp}catch(e){o.textContent='Naputol ang koneksyon. Pindutin ulit.'}}</script>"""
+<h2>AMBER Panel</h2><input id=u placeholder="Username (3-12 letra/numero)" autocapitalize=none autocomplete=off
+style="width:100%;box-sizing:border-box;padding:14px;border-radius:10px;border:0;margin-bottom:8px"><div id=e></div><div id=l></div>
+<script>const K=['ssh','vless','vmess','trojan'];
+async function api(p,b){let r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:undefined);
+let j=await r.json();if(j.error)throw new Error(j.error);return j}
+function btn(t,f){let b=document.createElement('button');b.textContent=t;b.onclick=async()=>{b.disabled=true;e.textContent='';
+try{await f(b)}catch(x){e.textContent=x.message}b.disabled=false};l.appendChild(b)}
+async function load(){let m=await api('/api/list');l.textContent='';for(let k of K){let a=m[k],n=k.toUpperCase();
+if(!a){btn('Gumawa ng '+n,async()=>{await api('/api/create',{kind:k,user:u.value.trim().toLowerCase()});await load()});continue}
+let p=document.createElement('pre');p.textContent=n+'\n'+a.text+'\nExpiry: '+a.exp;l.appendChild(p);
+btn('Delete '+n,async b=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Pindutin ulit para burahin ang '+n;return}
+await api('/api/delete',{kind:k});await load()})}}
+load().catch(x=>e.textContent=x.message)</script>"""
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -225,20 +268,31 @@ class H(BaseHTTPRequestHandler):
         try: return json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096)))
         except Exception: return None
 
+    def uid(self):
+        m = re.search(r"(?:^|;\s*)tp_sub=([A-Za-z0-9_.-]{20,800})", self.headers.get("Cookie", ""))
+        return str(unpack(m.group(1))["d"])
+
     def do_GET(self):
         if not self.gate(): return
-        if self.path.split("?")[0] == "/": return self.send(200, PAGE, "text/html; charset=utf-8")
+        path = self.path.split("?")[0]
+        if path == "/": return self.send(200, PAGE, "text/html; charset=utf-8")
+        if path == "/api/list": return self.send(200, json.dumps(mine(self.uid())))
         self.err(404, "Not found")
 
     def do_POST(self):
         if not self.gate(): return
         req = self.body()
-        if self.path != "/api/create" or not isinstance(req, dict) or req.get("kind") not in ("ssh", "vless", "vmess", "trojan"):
+        if not isinstance(req, dict) or req.get("kind") not in ("ssh", "vless", "vmess", "trojan"):
             return self.err(400, "Bad request")
-        m = re.search(r"(?:^|;\s*)tp_sub=([A-Za-z0-9_.-]{20,800})", self.headers.get("Cookie", ""))
-        try: self.send(200, json.dumps(create(str(unpack(m.group(1))["d"]), req["kind"])))
+        try:
+            if self.path == "/api/delete":
+                delete(self.uid(), req["kind"]); return self.send(200, "{}")
+            if self.path != "/api/create": return self.err(404, "Not found")
+            entry, error = create(self.uid(), req["kind"], str(req.get("user", "")))
+            if error: return self.err(400, error)
+            self.send(200, json.dumps(entry))
         except Exception as ex:
-            print("[panel] create failed: %r" % ex, flush=True); self.err(500, "Hindi nagawa ang account.")
+            print("[panel] failed: %r" % ex, flush=True); self.err(500, "Hindi nagawa. Subukan ulit.")
 
 # ---------- Limit: hanggang MAX_LOGINS na sabay na SSH connection kada panel account ----------
 MAX_LOGINS = int(os.environ.get("MAX_LOGINS", 4))   # 0 = off
@@ -255,7 +309,7 @@ def watch():
     while True:
         time.sleep(20)
         try:
-            users = {"p" + hashlib.sha256(k.encode()).hexdigest()[:9] for k in json.load(open(DB)) if k.endswith(":ssh")}
+            users = {uname(k, v) for k, v in dbload().items() if k.endswith(":ssh")}
             for pid in excess_pids(sh("ps", "-eo", "pid=,etimes=,args=").stdout, users, MAX_LOGINS): os.kill(pid, 9)
         except Exception: pass
 

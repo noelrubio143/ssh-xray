@@ -49,7 +49,7 @@ def backend_active(uid):
     if c and now - c[1] < 60: return c[0]
     try:
         import urllib.request
-        with urllib.request.urlopen(BACKEND_URL + "/user-status/" + uid, timeout=4) as r:
+        with urllib.request.urlopen(urllib.request.Request(BACKEND_URL + "/user-status/" + uid, headers={"User-Agent": "Mozilla/5.0"}), timeout=4) as r:
             ok = bool(json.load(r).get("active"))
     except Exception as ex:
         why("backend check failed: %r" % ex)

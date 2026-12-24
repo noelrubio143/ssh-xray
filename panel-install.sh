@@ -214,20 +214,24 @@ PAGE = """<!DOCTYPE html><meta charset=utf-8><meta name=viewport content="width=
 <title>AMBER Panel</title><style>body{font-family:system-ui;background:#0f1115;color:#f2f2f2;max-width:480px;margin:auto;padding:20px}
 button{width:100%;padding:14px;margin:6px 0;border:0;border-radius:10px;background:#ffb300;font-weight:700}
 pre{white-space:pre-wrap;word-break:break-all;background:#1b1e26;padding:12px;border-radius:10px;user-select:all}</style>
-<h2>AMBER Panel</h2><input id=u placeholder="Username (3-12 letra/numero)" autocapitalize=none autocomplete=off
-style="width:100%;box-sizing:border-box;padding:14px;border-radius:10px;border:0;margin-bottom:8px"><input id=w placeholder="Password para sa SSH (4-32)" autocapitalize=none autocomplete=off
-style="width:100%;box-sizing:border-box;padding:14px;border-radius:10px;border:0;margin-bottom:8px"><div id=e></div><div id=l></div>
+<style>input{width:100%;box-sizing:border-box;padding:14px;border-radius:10px;border:0;margin:4px 0}</style>
+<h2>AMBER Panel</h2><div id=e></div><div id=l></div>
 <script>const K=['ssh','vless','vmess','trojan'];
 async function api(p,b){let r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:undefined);
 let j=await r.json();if(j.error)throw new Error(j.error);return j}
-function btn(t,f){let b=document.createElement('button');b.textContent=t;b.onclick=async()=>{b.disabled=true;e.textContent='';
-try{await f(b)}catch(x){e.textContent=x.message}b.disabled=false};l.appendChild(b)}
-async function load(){let m=await api('/api/list');l.textContent='';for(let k of K){let a=m[k],n=k.toUpperCase();
-if(!a){btn('Gumawa ng '+n,async()=>{await api('/api/create',{kind:k,user:u.value.trim().toLowerCase(),password:w.value});await load()});continue}
-let p=document.createElement('pre');p.textContent=n+'\n'+a.text+'\nExpiry: '+a.exp;l.appendChild(p);
-btn('Delete '+n,async b=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Pindutin ulit para burahin ang '+n;return}
-await api('/api/delete',{kind:k});await load()})}}
-load().catch(x=>e.textContent=x.message)</script>"""
+function add(tag,t){let x=document.createElement(tag);if(t)x.textContent=t;l.appendChild(x);return x}
+function btn(t,f){let b=add('button',t);b.onclick=async()=>{b.disabled=true;e.textContent='';
+try{await f(b)}catch(x){e.textContent=x.message}b.disabled=false}}
+function home(){l.textContent='';e.textContent='';for(let k of K)btn(k.toUpperCase(),()=>show(k))}
+async function show(k){let a=(await api('/api/list'))[k],n=k.toUpperCase();l.textContent='';add('h3',n);
+if(a){add('pre',a.text+'\nExpiry: '+a.exp);
+btn('Delete',async b=>{if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Pindutin ulit para burahin';return}
+await api('/api/delete',{kind:k});await show(k)})}
+else{let u=add('input'),w=null;u.placeholder='Username (3-12 letra/numero)';u.autocapitalize='none';
+if(k=='ssh'){w=add('input');w.placeholder='Password (4-32)';w.autocapitalize='none'}
+btn('Gumawa ng '+n,async()=>{await api('/api/create',{kind:k,user:u.value.trim().toLowerCase(),password:w?w.value:''});await show(k)})}
+btn('Bumalik',async()=>home())}
+home()</script>"""
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass

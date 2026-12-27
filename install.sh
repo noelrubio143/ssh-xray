@@ -367,7 +367,7 @@ run_repo_script() {
     sed -i 's/\r$//' /tmp/repo-step.sh
     bash /tmp/repo-step.sh
 }
-run_with_progress "run_repo_script insshws.sh" "Installing SSH WebSocket (ws-stunnel :700)" 90
+run_with_progress "run_repo_script insshws.sh" "Installing SSH WebSocket (ws-dropbear)" 90
 run_with_progress "run_repo_script ins-gomux.sh" "Installing gomux (80/443/8080 -> SSH + Xray)" 90
 rm -f /tmp/repo-step.sh
 echo ""
@@ -523,7 +523,7 @@ manage_services() {
     echo ""
     echo -e "    ${WHITE}${BOLD}CORE SERVICE STATUS${NC}"
     echo ""
-    for srv in gomux ws-stunnel xray badvpn; do
+    for srv in gomux xray badvpn; do
         if systemctl is-active --quiet "$srv"; then
             printf "      %-12s :  ${GREEN}ONLINE${NC}\n" "$srv"
         else
@@ -537,7 +537,7 @@ manage_services() {
     read -p "    Select Option: " srv_opt
     if [ "$srv_opt" == "1" ]; then
         echo -e "\n${GRAY}Restarting infrastructure...${NC}"
-        systemctl restart gomux ws-stunnel xray badvpn
+        systemctl restart gomux xray badvpn
         echo -e "    ${GREEN}✔ Services successfully reloaded.${NC}"
         sleep 2
     fi
@@ -670,8 +670,7 @@ view_logs() {
     echo -e "      ${PURPLE}1)${NC} Xray Core Logs"
     echo -e "      ${PURPLE}2)${NC} gomux Logs"
     echo -e "      ${PURPLE}3)${NC} ws-dropbear Logs"
-    echo -e "      ${PURPLE}4)${NC} ws-stunnel Logs"
-    echo -e "      ${PURPLE}5)${NC} BadVPN UDPGW Logs"
+    echo -e "      ${PURPLE}4)${NC} BadVPN UDPGW Logs"
     echo -e "      ${PURPLE}0)${NC} Return to Dashboard"
     echo ""
     read -p "    Select Log Stream: " log_opt
@@ -680,8 +679,7 @@ view_logs() {
         1) journalctl -u xray -f --lines=30 ;;
         2) journalctl -u gomux -f --lines=30 ;;
         3) journalctl -u ws-dropbear -f --lines=30 ;;
-        4) journalctl -u ws-stunnel -f --lines=30 ;;
-        5) journalctl -u badvpn -f --lines=30 ;;
+        4) journalctl -u badvpn -f --lines=30 ;;
         *) return ;;
     esac
 }

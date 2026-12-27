@@ -1,19 +1,19 @@
 #!/bin/bash
 . /usr/local/lib/amber-ghget.sh 2>/dev/null || { echo "[!] /usr/local/lib/amber-ghget.sh missing - run setup1.sh with GH_TOKEN first"; exit 1; }
-# WS-Stunnel + WS-Dropbear setup (SSL/SNI + path routing handled by gomux)
+# WS-Dropbear setup (SSL/SNI + path routing handled by gomux)
 
 set -e
 clear
 cd
 
 echo "========================================="
-echo "Installing WS-Stunnel + WS-Dropbear"
+echo "Installing WS-Dropbear"
 echo "========================================="
 
 # ========== PART 1: Install WS-Stunnel & WS-SSH ==========
 
 
-echo "[1/6] Installing WS-Stunnel & WS-Dropbear (Go)..."
+echo "[1/6] Installing WS-Dropbear (Go)..."
 
 # ---- Go source embedded in this script (sshws/main.go), built locally on the VPS ----
 BUILD_DIR=/tmp/wsgo-build
@@ -488,15 +488,13 @@ if [ "$GO_OK" != "1" ]; then
 fi
 
 echo "[ OK ] Go proxy built"
-systemctl stop ws-dropbear ws-stunnel 2>/dev/null || true
+systemctl stop ws-dropbear 2>/dev/null || true
 install -m 755 "$BUILD_DIR/ws-go" /usr/local/bin/ws-dropbear
-install -m 755 "$BUILD_DIR/ws-go" /usr/local/bin/ws-stunnel
 DROP_EXEC="/usr/local/bin/ws-dropbear 2095"
-STUN_EXEC="/usr/local/bin/ws-stunnel -b 127.0.0.1 -p 700"
 
 rm -rf "$BUILD_DIR" /tmp/gocache /tmp/gopath
 
-# ---- systemd services (non-TLS ws-dropbear :2095, ws-stunnel :700) ----
+# ---- systemd services (ws-dropbear :2095; ang WS tunnel ay nasa loob na ng gomux) ----
 cat > /etc/systemd/system/ws-dropbear.service <<EOF
 [Unit]
 Description=Websocket-Dropbear
@@ -517,25 +515,6 @@ OOMScoreAdjust=-300
 WantedBy=multi-user.target
 EOF
 
-cat > /etc/systemd/system/ws-stunnel.service <<EOF
-[Unit]
-Description=SSH Over Websocket
-After=network.target nss-lookup.target
-
-[Service]
-Type=simple
-User=root
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
-NoNewPrivileges=true
-Restart=always
-RestartSec=5
-OOMScoreAdjust=-300
-ExecStart=$STUN_EXEC
-
-[Install]
-WantedBy=multi-user.target
-EOF
 systemctl daemon-reload
 
 #Diagnostic script
@@ -546,7 +525,6 @@ chmod +x /usr/local/bin/check-sshws.sh
 
 echo "[5/6] Enabling and starting services..."
 systemctl enable --now ws-dropbear >/dev/null 2>&1 || echo "[!] ws-dropbear failed to start - check: journalctl -u ws-dropbear -e"
-systemctl enable --now ws-stunnel >/dev/null 2>&1  || echo "[!] ws-stunnel failed to start - check: journalctl -u ws-stunnel -e"
 
 # ========== PART 4: Start All Services ==========
 
@@ -564,7 +542,7 @@ echo "✅ Installation Complete!"
 echo "========================================="
 echo ""
 echo "Services:"
-for svc in ws-dropbear ws-stunnel gomux; do
+for svc in ws-dropbear gomux; do
     if systemctl list-unit-files 2>/dev/null | grep -q "^${svc}\.service"; then
         if systemctl is-active --quiet "$svc"; then
             echo "  ✓ $svc: RUNNING"
@@ -576,7 +554,7 @@ done
 
 echo ""
 echo "Ports:"
-ss -tlnp 2>/dev/null | grep -E ":(80|443|2095|700)" || echo "  (checking...)"
+ss -tlnp 2>/dev/null | grep -E ":(80|443|2095)" || echo "  (checking...)"
 
 
 echo ""

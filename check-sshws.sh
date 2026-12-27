@@ -1,6 +1,6 @@
 #!/bin/bash
 # Diagnostic script for SSH WS / SSL-SNI:
-#   Client -> gomux (443/80) -> ws-stunnel (127.0.0.1:700) -> OpenSSH (22)
+#   Client -> gomux (443/80) -> built-in WS tunnel -> OpenSSH (22)
 #   Client -> gomux (443/80) /dropbear-ws -> ws-dropbear (127.0.0.1:2095) -> SSH
 #   Client -> gomux (443/80, SSH payload) -> OpenSSH (22) directly
 #   Any-SNI TLS -> gomux terminates TLS itself (no separate internal ports)
@@ -14,7 +14,7 @@ NC='\033[0m'
 line() { echo "------------------------------------------------------------"; }
 
 echo -e "\n=== 1. Service status ===\n"
-for svc in gomux xray ws-stunnel ws-dropbear ssh; do
+for svc in gomux xray ws-dropbear ssh; do
     state=$(systemctl is-active "$svc" 2>/dev/null)
     if [ "$state" = "active" ]; then
         echo -e "${GREEN}[OK]${NC} $svc is active"
@@ -25,7 +25,7 @@ done
 
 line
 echo -e "\n=== 2. Ports listening ===\n"
-for p in "80:gomux" "443:gomux" "8080:gomux" "700:ws-stunnel" "2095:ws-dropbear" "22:openssh"; do
+for p in "80:gomux" "443:gomux" "8080:gomux" "2095:ws-dropbear" "22:openssh"; do
     port="${p%%:*}"
     label="${p#*:}"
     result=$(ss -tlnp 2>/dev/null | grep -E "[:.]$port\s")
@@ -75,7 +75,7 @@ fi
 
 line
 echo -e "\n=== 5. Recent logs (last 15 lines each) ===\n"
-for svc in gomux xray ws-stunnel ws-dropbear; do
+for svc in gomux xray ws-dropbear; do
     echo "--- $svc ---"
     journalctl -u "$svc" -n 15 --no-pager 2>/dev/null
 done

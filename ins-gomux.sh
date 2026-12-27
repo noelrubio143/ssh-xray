@@ -11,7 +11,7 @@
 #   router: /vless /vmess /trojan-ws /xhttp-* /hu-* -> xray,
 #           /api/lease /api/account-token -> trial portal (127.0.0.1:8090),
 #           /dropbear-ws -> 2095,
-#           everything else -> ws-stunnel (700)
+#           everything else -> built-in WS tunnel (wala nang ws-stunnel)
 #
 # The Go source is embedded below and built on the VPS. The build happens
 # BEFORE anything is stopped, so a failed build leaves the old edge untouched.
@@ -47,7 +47,7 @@ cat > "$BUILD_DIR/gomux.go" <<'GOEOF'
 //         " /vless" " /vmess" " /trojan-ws" " /xhttp-"           -> xray (by exact path)
 //         /hu-vless /hu-vmess /hu-trojan (HTTPUpgrade)         -> lenient HU front (below)
 //         " /dropbear-ws"                                -> ws-dropbear (2095)
-//         everything else                                -> ws-stunnel  (700)
+//         everything else                                -> built-in WS tunnel
 //
 //   :8080 (-extra) all protocols on ONE port: raw SSH, raw OpenVPN, HTTP payload (GET / CONNECT / any
 //         method) -> router, TLS -> terminate -> same as :443. Same applock rules as 80/443.
@@ -59,7 +59,7 @@ cat > "$BUILD_DIR/gomux.go" <<'GOEOF'
 // applock: while /etc/vpnlock.d holds at least one *.key, the lock is ON:
 //   - raw SSH (22) and raw OpenVPN (1194) without a payload are refused
 //   - SSH / OpenVPN with a payload only work with a valid "X-Pass: <key>" header
-//     (checked by ws-stunnel / ws-dropbear)
+//     (checked by the built-in WS tunnel / ws-dropbear)
 //   - Xray HTTPUpgrade (/hu-*) needs the same "X-Pass: <key>" header, checked here
 //     (400 WrongPass!); the header is stripped before it reaches xray
 //   - connections that come from 127.0.0.1 (the DNS tunnels: slipstream / vaydns / soar)
@@ -106,6 +106,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"strings"
 	"time"
 )
@@ -113,7 +114,7 @@ import (
 var (
 	sshAddr     = "127.0.0.1:22"
 	ovpnAddr    = "127.0.0.1:1194"
-	stunnelAddr = "127.0.0.1:700"
+	stunnelAddr = "internal" // WS tunnel sa loob ng gomux
 	dbwsAddr    = "127.0.0.1:2095"
 
 	vlessAddr  = "127.0.0.1:14016"
@@ -341,6 +342,10 @@ func huAllowed(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func relay(c net.Conn, addr string) {
+	if addr == wsInternal {
+		wsHandle(c) // walang dial sa 127.0.0.1:700
+		return
+	}
 	// applock: raw SSH / raw OpenVPN (no payload, no key) is refused for outside clients
 	if (addr == sshAddr || addr == ovpnAddr) && isLocked() && !isLoopbackAddr(c.RemoteAddr().String()) {
 		c.Close()
@@ -805,6 +810,260 @@ func router(c net.Conn, k kind, data []byte) {
 	}
 }
 
+// ---------------------------------------------------------------- built-in WS tunnel (dating ws-stunnel :700)
+
+const (
+	bufLen          = 4096 * 4
+	idleTimeout     = 180 * time.Second
+	response        = "HTTP/1.1 101 Switching Protocols\r\nContent-Length: 104857600000\r\n\r\n"
+	sniffMaxPackets = 8
+	sniffWait       = 1500 * time.Millisecond
+	wsInternal      = "internal"
+)
+
+// wsLooksOVPN: first bytes of an OpenVPN-over-TCP client: 2-byte length + opcode byte
+// (opcode<<3|keyid, opcode 1..10 covers the hard resets). Text never starts like this.
+func wsLooksOVPN(b []byte) bool {
+	if len(b) < 3 || b[0] > 0x04 || (b[0] == 0 && b[1] == 0) {
+		return false
+	}
+	op := b[2] >> 3
+	return op >= 1 && op <= 10
+}
+
+func isTextStart(c byte) bool {
+	return c == '\r' || c == '\n' || c == '\t' || (c >= 0x20 && c < 0x7f)
+}
+
+// stripHTTP drops leading HTTP text (header blocks ending in a blank line) and returns what
+// follows. Text without the blank line yet is dropped completely (its tail comes later).
+// "SSH-" is NOT http text: it is returned untouched.
+func stripHTTP(b []byte) []byte {
+	for len(b) > 0 && isTextStart(b[0]) {
+		if bytes.HasPrefix(b, []byte("SSH-")) || bytes.HasPrefix([]byte("SSH-"), b) {
+			return b
+		}
+		end := -1
+		if i := bytes.Index(b, []byte("\r\n\r\n")); i != -1 {
+			end = i + 4
+		}
+		if i := bytes.Index(b, []byte("\n\n")); i != -1 && (end == -1 || i+2 < end) {
+			end = i + 2
+		}
+		if end == -1 {
+			return nil
+		}
+		b = b[end:]
+	}
+	return b
+}
+
+// sniffStart is called after the 101 was sent. It returns the first real tunnel bytes the
+// client sends (OpenVPN handshake / "SSH-..." banner / anything binary), skipping extra
+// HTTP packets of split payloads. Empty result = client stayed quiet (SSH waits for the
+// server banner).
+func sniffStart(c net.Conn, buf []byte) ([]byte, error) {
+	pk := make([]byte, bufLen)
+	for i := 0; i <= sniffMaxPackets; i++ {
+		buf = stripHTTP(buf)
+		if len(buf) >= 3 {
+			return buf, nil
+		}
+		wait := sniffWait
+		if len(buf) > 0 {
+			wait = 400 * time.Millisecond // 1-2 bytes so far: just need a few more
+		}
+		c.SetReadDeadline(time.Now().Add(wait))
+		m, err := c.Read(pk)
+		if m > 0 {
+			buf = append(buf, pk[:m]...)
+		}
+		if err != nil {
+			if isTimeout(err) {
+				return buf, nil
+			}
+			if len(buf) == 0 {
+				return nil, err
+			}
+			return buf, nil
+		}
+	}
+	return buf, nil
+}
+
+// isLocalTarget: true only if the host part is exactly "localhost" or a
+// loopback IP (127.0.0.0/8, ::1). Prefix matching let hosts like
+// "127.0.0.1.1.2.3.4.nip.io" through (open proxy).
+func isLocalTarget(hostPort string) bool {
+	host := hostPort
+	if h, _, err := net.SplitHostPort(hostPort); err == nil {
+		host = h
+	} else {
+		host = strings.Trim(hostPort, "[]")
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// pipe copies src -> dst. Idle time is tracked across BOTH directions
+// (shared "last"), so a download with a quiet upload is not cut.
+func pipe(dst, src net.Conn, last *int64, done chan<- struct{}) {
+	defer func() { done <- struct{}{} }()
+	buf := make([]byte, bufLen)
+	for {
+		src.SetReadDeadline(time.Now().Add(5 * time.Second))
+		n, err := src.Read(buf)
+		if n > 0 {
+			atomic.StoreInt64(last, time.Now().UnixNano())
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			if isTimeout(err) {
+				idle := time.Since(time.Unix(0, atomic.LoadInt64(last)))
+				if idle < idleTimeout {
+					continue
+				}
+			}
+			return
+		}
+	}
+}
+
+func wsHandle(c net.Conn) {
+	ip := hostOf(c.RemoteAddr().String())
+	defer c.Close()
+
+	c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	buf := make([]byte, bufLen)
+	n, err := c.Read(buf)
+	if err != nil {
+		return
+	}
+	first := buf[:n]
+
+	// raw OpenVPN straight on this port (no HTTP payload, no 101)
+	if wsLooksOVPN(first) {
+		if len(lockKeys()) > 0 {
+			return // applock: OpenVPN needs a payload with a valid X-Pass key
+		}
+		d, err := net.DialTimeout("tcp", ovpnAddr, 10*time.Second)
+		if err != nil {
+			log.Println("dial", ovpnAddr, err)
+			return
+		}
+		defer d.Close()
+		d.Write(first)
+		c.SetReadDeadline(time.Time{})
+		var last int64
+		atomic.StoreInt64(&last, time.Now().UnixNano())
+		done := make(chan struct{}, 2)
+		go pipe(d, c, &last, done)
+		go pipe(c, d, &last, done)
+		<-done
+		return
+	}
+
+	hostPort := findHeader(first, "X-Real-Host")
+	explicit := hostPort != ""
+	if !explicit {
+		hostPort = sshAddr
+	}
+	rawSSH := bytes.HasPrefix(first, []byte("SSH-"))
+
+	// Sniff the client when the target is not pinned to something other than SSH:
+	// no X-Real-Host, or X-Real-Host pointing at :22 (an SSH payload reused for OpenVPN).
+	sniff := false
+	if !rawSSH {
+		if !explicit {
+			sniff = true
+		} else if _, p, err := net.SplitHostPort(hostPort); err == nil && (p == "22" || hostPort == sshAddr) {
+			sniff = true
+		}
+	}
+
+	// client bytes that arrived glued to the payload (after the blank line)
+	var rest []byte
+	if !rawSSH && len(first) > 0 && isTextStart(first[0]) {
+		rest = stripHTTP(first)
+	}
+
+	if findHeader(first, "X-Split") != "" {
+		c.Read(make([]byte, bufLen)) // discard the second packet (own buffer: first/rest alias buf)
+	}
+
+	if keys := lockKeys(); len(keys) > 0 {
+		name, ok := keys[findHeader(first, "X-Pass")]
+		if !ok {
+			logUse("WRONGKEY", ip)
+			c.Write([]byte("HTTP/1.1 400 WrongPass!\r\n\r\n"))
+			return
+		}
+		logUse(name, ip)
+	}
+	if !isLocalTarget(hostPort) {
+		c.Write([]byte("HTTP/1.1 403 Forbidden!\r\n\r\n"))
+		return
+	}
+
+	if !strings.Contains(hostPort, ":") {
+		hostPort += ":443" // Python default
+	}
+
+	var early []byte // client bytes read before the target was known
+	if sniff {
+		// Answer 101 first, then look at what the client sends next.
+		// OpenVPN (tcp) client speaks first: 2-byte length + opcode.
+		// SSH clients send "SSH-..." or stay quiet until the server banner.
+		if _, err := c.Write([]byte(response)); err != nil {
+			return
+		}
+		var serr error
+		early, serr = sniffStart(c, rest)
+		if serr != nil {
+			return
+		}
+		if wsLooksOVPN(early) {
+			hostPort = ovpnAddr
+		}
+	}
+
+	d, err := net.DialTimeout("tcp", hostPort, 10*time.Second)
+	if err != nil {
+		log.Println("dial", hostPort, err)
+		return
+	}
+	defer d.Close()
+
+	if sniff {
+		if len(early) > 0 {
+			d.Write(early)
+		}
+	} else if rawSSH {
+		// Client sent SSH directly (no HTTP payload): pass it through.
+		d.Write(first)
+	} else {
+		if _, err := c.Write([]byte(response)); err != nil {
+			return
+		}
+		if len(rest) > 0 { // tunnel bytes glued to the payload
+			d.Write(rest)
+		}
+	}
+	c.SetReadDeadline(time.Time{})
+
+	var last int64
+	atomic.StoreInt64(&last, time.Now().UnixNano())
+	done := make(chan struct{}, 2)
+	go pipe(d, c, &last, done)
+	go pipe(c, d, &last, done)
+	<-done // either side ended -> defers close both
+}
+
 // ---------------------------------------------------------------- entry points
 
 func handle80(c net.Conn) {
@@ -1112,7 +1371,7 @@ func main() {
 	keyFile := flag.String("key", "/etc/xray/xray.key", "TLS private key")
 	flag.StringVar(&sshAddr, "ssh", sshAddr, "OpenSSH target")
 	flag.StringVar(&ovpnAddr, "ovpn", ovpnAddr, "OpenVPN target (raw OpenVPN handshake)")
-	flag.StringVar(&stunnelAddr, "stunnel", stunnelAddr, "ws-stunnel target (default route)")
+	flag.StringVar(&stunnelAddr, "stunnel", stunnelAddr, "default route: internal = built-in WS tunnel, o host:port")
 	flag.StringVar(&dbwsAddr, "dbws", dbwsAddr, "ws-dropbear target (/dropbear-ws)")
 	flag.DurationVar(&huGrace, "hugrace", huGrace, "wait for the next packet of a split payload before routing a non-xray HTTP payload (0 = off)")
 	flag.Parse()
@@ -1240,6 +1499,10 @@ sleep 1
 
 if systemctl is-active --quiet gomux; then
     echo -e "${green}[+] gomux is running${NC}"
+    # tanggalin ang lumang ws-stunnel pagkatapos lang gumana ang bagong gomux
+    systemctl disable --now ws-stunnel >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/ws-stunnel.service /usr/local/bin/ws-stunnel
+    systemctl daemon-reload
 else
     echo -e "${red}[-] gomux failed to start - check: journalctl -u gomux -e${NC}"
     systemctl status gomux --no-pager || true
@@ -1257,4 +1520,4 @@ echo -e "      ├─ /hu-* (HTTPUpgrade, ANY payload: split / stacked / fake re
 echo -e "      ├─ /vless /vmess /trojan-ws /xhttp-* also take ANY payload (fake request / CONNECT / split)"
 echo -e "      │    (applock: raw SSH/OVPN and /hu-* need X-Pass key while /etc/vpnlock.d has a key)"
 echo -e "      ├─ /dropbear-ws   -> ws-dropbear (2095)"
-echo -e "      └─ everything else -> ws-stunnel (700)"
+echo -e "      └─ everything else -> built-in WS tunnel (wala nang ws-stunnel)"

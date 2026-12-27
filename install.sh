@@ -182,8 +182,11 @@ echo ""
 # =========================================================================
 echo -e "    ${CYAN}${BOLD}PHASE 2 : DEPENDENCY DEPLOYMENT & SOCKET CLEANUP${NC}"
 start_spinner "Stopping Pre-existing Proxy Services..."
-systemctl stop nginx badvpn badvpn-udpgw ssh-ws xray amber-ws microsocks gomux ws-stunnel ws-dropbear 2>/dev/null || true
+systemctl stop nginx badvpn badvpn-udpgw ssh-ws xray amber-ws gomux ws-stunnel ws-dropbear 2>/dev/null || true
 systemctl disable nginx amber-ws >/dev/null 2>&1 || true
+# Alisin ang microsocks na naiwan ng lumang install
+systemctl disable --now microsocks >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/microsocks.service /usr/local/bin/microsocks
 stop_spinner 0 "Target Services Cleared"
 
 if [ "$PKG_MAN" == "apt-get" ]; then
@@ -192,7 +195,7 @@ else
     run_with_progress "$PKG_MAN install -y -q git gcc gcc-c++ cmake make pkgconfig curl coreutils unzip python3 psmisc sudo openssl openssl-devel iptables iptables-services net-tools iproute bind-utils bc jq vnstat" "Installing Core Dependencies & Build Tools" 12
 fi
 
-fuser -k 80/tcp 443/tcp 8080/tcp 1080/tcp 7300/udp 2>/dev/null || true
+fuser -k 80/tcp 443/tcp 8080/tcp 7300/udp 2>/dev/null || true
 echo ""
 
 # =========================================================================
@@ -370,9 +373,9 @@ rm -f /tmp/repo-step.sh
 echo ""
 
 # =========================================================================
-# PHASE 8: BADVPN UDPGW & MICROSOCKS SUBSYSTEM
+# PHASE 8: BADVPN UDPGW SUBSYSTEM
 # =========================================================================
-echo -e "    ${CYAN}${BOLD}PHASE 8 : BADVPN UDPGW & MICROSOCKS SUBSYSTEM${NC}"
+echo -e "    ${CYAN}${BOLD}PHASE 8 : BADVPN UDPGW SUBSYSTEM${NC}"
 compile_badvpn() {
     if [ "$(uname -m)" = "x86_64" ]; then
         gh_get "$REPO_RAW/newudpgw" /usr/local/bin/badvpn-udpgw || return 1
@@ -405,36 +408,10 @@ User=root
 WantedBy=multi-user.target
 SYSTEMD_BADVPN
 
-compile_microsocks() {
-    rm -rf /tmp/microsocks-build
-    git clone --depth 1 https://github.com/rofl0r/microsocks.git /tmp/microsocks-build
-    cd /tmp/microsocks-build || return
-    make -j"$(nproc 2>/dev/null || echo 1)"
-    cp microsocks /usr/local/bin/microsocks
-    chmod +x /usr/local/bin/microsocks
-    cd / && rm -rf /tmp/microsocks-build
-}
-run_with_progress "compile_microsocks" "Compiling & Deploying MicroSocks Proxy (Port 1080)" 8
-
-cat << 'SYSTEMD_MICROSOCKS' > /etc/systemd/system/microsocks.service
-[Unit]
-Description=MicroSocks Lightweight SOCKS5 Server
-After=network.target
-
-[Service]
-ExecStart=/usr/local/bin/microsocks -i 0.0.0.0 -p 1080
-Restart=always
-RestartSec=3
-User=nobody
-
-[Install]
-WantedBy=multi-user.target
-SYSTEMD_MICROSOCKS
-
 systemctl daemon-reload
-systemctl start badvpn microsocks
-systemctl enable badvpn microsocks >/dev/null 2>&1
-echo -e "      ${GREEN}✔${NC}  ${WHITE}BadVPN UDPGW (UDP:7300) & MicroSocks (SOCKS5:1080) Active${NC}"
+systemctl start badvpn
+systemctl enable badvpn >/dev/null 2>&1
+echo -e "      ${GREEN}✔${NC}  ${WHITE}BadVPN UDPGW (UDP:7300) Active${NC}"
 echo ""
 
 # =========================================================================
@@ -526,7 +503,6 @@ view_credentials() {
     echo ""
     echo -e "    ${WHITE}${BOLD}AUXILIARY PROXIES${NC}"
     echo -e "      ${GRAY}BadVPN UDPGW Port :${NC} ${YELLOW}7300${NC}"
-    echo -e "      ${GRAY}MicroSocks Port   :${NC} ${YELLOW}1080 (SOCKS5)${NC}"
     echo ""
     echo -e "    ${WHITE}${BOLD}XRAY PROTOCOL KEYS${NC}"
     echo -e "      ${GRAY}UUID        :${NC} ${YELLOW}$UUID${NC}"
@@ -547,7 +523,7 @@ manage_services() {
     echo ""
     echo -e "    ${WHITE}${BOLD}CORE SERVICE STATUS${NC}"
     echo ""
-    for srv in gomux ws-stunnel xray badvpn microsocks; do
+    for srv in gomux ws-stunnel xray badvpn; do
         if systemctl is-active --quiet "$srv"; then
             printf "      %-12s :  ${GREEN}ONLINE${NC}\n" "$srv"
         else
@@ -561,7 +537,7 @@ manage_services() {
     read -p "    Select Option: " srv_opt
     if [ "$srv_opt" == "1" ]; then
         echo -e "\n${GRAY}Restarting infrastructure...${NC}"
-        systemctl restart gomux ws-stunnel xray badvpn microsocks
+        systemctl restart gomux ws-stunnel xray badvpn
         echo -e "    ${GREEN}✔ Services successfully reloaded.${NC}"
         sleep 2
     fi
@@ -696,7 +672,6 @@ view_logs() {
     echo -e "      ${PURPLE}3)${NC} ws-dropbear Logs"
     echo -e "      ${PURPLE}4)${NC} ws-stunnel Logs"
     echo -e "      ${PURPLE}5)${NC} BadVPN UDPGW Logs"
-    echo -e "      ${PURPLE}6)${NC} MicroSocks Logs"
     echo -e "      ${PURPLE}0)${NC} Return to Dashboard"
     echo ""
     read -p "    Select Log Stream: " log_opt
@@ -707,7 +682,6 @@ view_logs() {
         3) journalctl -u ws-dropbear -f --lines=30 ;;
         4) journalctl -u ws-stunnel -f --lines=30 ;;
         5) journalctl -u badvpn -f --lines=30 ;;
-        6) journalctl -u microsocks -f --lines=30 ;;
         *) return ;;
     esac
 }
